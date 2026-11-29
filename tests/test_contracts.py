@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -7,9 +7,20 @@ from pydantic import ValidationError
 from margin_copilot_shared.contracts import (
     MAX_ANSWER_CHARS,
     AgentReply,
+    CostChange,
     DraftRequest,
+    MarginChangeRequest,
+    MarginChangeResult,
+    MarginFigures,
+    MarginRequest,
+    MarginResult,
+    PriceChange,
+    ProductChange,
+    PromotionRow,
     Proposal,
     ProposalError,
+    RulesCheck,
+    RulesVerdict,
 )
 
 
@@ -105,3 +116,190 @@ def test_proposal_errors_cap_their_matches():
     ProposalError(error="several products match", matches=["a"] * 10)
     with pytest.raises(ValidationError):
         ProposalError(error="several products match", matches=["a"] * 11)
+
+
+# --- the fast lane's tool contracts ---
+
+D = date
+FIG = {
+    "net_sales_mad": Decimal("1000.00"),
+    "cogs_mad": Decimal("787.00"),
+    "margin_pct": Decimal("21.3"),
+}
+BASE = {"start": D(2026, 3, 1), "end": D(2026, 3, 31), "region": "N", "category": "Dairy"}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"start": D(2026, 4, 1)},
+        {"region": "X"},
+        {"category": "Meat"},
+        {"sku": "A1"},
+    ],
+)
+def test_a_margin_request_needs_a_region_a_category_and_ordered_dates(change):
+    assert MarginRequest(**BASE).region == "N"
+    with pytest.raises(ValidationError):
+        MarginRequest(**{**BASE, **change})
+
+
+def test_a_margin_result_has_figures_only_without_a_refusal():
+    assert MarginResult(refusal=None, figures=MarginFigures(**FIG)).refusal is None
+    assert MarginResult(refusal="no_access").figures is None
+    with pytest.raises(ValidationError):
+        MarginResult(refusal="no_access", figures=MarginFigures(**FIG))
+    with pytest.raises(ValidationError):
+        MarginResult(refusal=None)
+
+
+CHANGE = {
+    "before_start": D(2026, 3, 1),
+    "before_end": D(2026, 3, 31),
+    "after_start": D(2026, 4, 1),
+    "after_end": D(2026, 4, 30),
+    "region": "C",
+    "category": "Grocery",
+}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"after_start": D(2026, 3, 31)},
+        {"before_start": D(2026, 4, 1), "before_end": D(2026, 3, 1)},
+        {"after_end": D(2026, 3, 31)},
+    ],
+)
+def test_a_margin_change_request_needs_periods_in_order(change):
+    assert MarginChangeRequest(**CHANGE).category == "Grocery"
+    with pytest.raises(ValidationError):
+        MarginChangeRequest(**{**CHANGE, **change})
+
+
+def promo(i=1):
+    return PromotionRow(
+        promo_id=f"PR{i}",
+        sku="S1",
+        product_name="Milk",
+        start_date=D(2026, 3, 5),
+        end_date=D(2026, 3, 9),
+        discount_pct=10,
+        supplier_funded_pct=50,
+    )
+
+
+def test_a_margin_change_result_round_trips_as_json():
+    result = MarginChangeResult(
+        refusal=None,
+        before=MarginFigures(**FIG),
+        after=MarginFigures(**FIG),
+        products=[
+            ProductChange(
+                sku="S1",
+                product_name="Milk",
+                net_sales_before_mad=Decimal("10.00"),
+                margin_before_pct=Decimal("21.3"),
+                net_sales_after_mad=None,
+                margin_after_pct=None,
+                margin_change_pp=None,
+            )
+        ],
+        cost_changes=[
+            CostChange(
+                sku="S1",
+                product_name="Milk",
+                tier="A",
+                supplier_id="SUP1",
+                effective_from=D(2026, 3, 10),
+                previous_cost_mad=None,
+                unit_cost_mad=Decimal("4.50"),
+                change_pct=None,
+            )
+        ],
+        promotions=[promo()],
+        price_changes=[
+            PriceChange(
+                sku="S1",
+                product_name="Milk",
+                effective_date=D(2026, 3, 12),
+                old_price_mad=Decimal("6.00"),
+                new_price_mad=Decimal("6.50"),
+                change_pct=Decimal("8.3"),
+                reason_code="COST",
+            )
+        ],
+    )
+    back = MarginChangeResult.model_validate_json(result.model_dump_json())
+    assert back == result
+    assert back.before.margin_pct == Decimal("21.3")
+
+
+def test_a_margin_change_result_caps_its_sections():
+    MarginChangeResult(
+        refusal=None,
+        before=MarginFigures(**FIG),
+        after=MarginFigures(**FIG),
+        promotions=[promo(i) for i in range(50)],
+    )
+    with pytest.raises(ValidationError):
+        MarginChangeResult(
+            refusal=None,
+            before=MarginFigures(**FIG),
+            after=MarginFigures(**FIG),
+            promotions=[promo(i) for i in range(51)],
+        )
+
+
+def test_a_margin_change_result_with_a_refusal_is_empty():
+    assert MarginChangeResult(refusal="no_data").promotions == []
+    with pytest.raises(ValidationError):
+        MarginChangeResult(refusal="no_data", promotions=[promo()])
+    with pytest.raises(ValidationError):
+        MarginChangeResult(refusal=None)
+
+
+@pytest.mark.parametrize("pct", ["0", "-1", "100.01", "3.555"])
+def test_a_rules_check_needs_a_positive_percent_up_to_100(pct):
+    with pytest.raises(ValidationError):
+        RulesCheck(product="Milk", region="N", change_pct=Decimal(pct))
+
+
+def test_a_rules_check_accepts_a_valid_percent():
+    assert RulesCheck(product="Milk", region="N", change_pct=Decimal("3.6")).change_pct == Decimal(
+        "3.6"
+    )
+
+
+VERDICT = {
+    "product": "Milk",
+    "tier": "A",
+    "region": "N",
+    "current_price": Decimal("6.00"),
+    "new_price": Decimal("6.20"),
+    "change_pct": Decimal("3.33"),
+    "verdict": "allowed",
+    "approver": "manager",
+    "manager_limit_pct": Decimal("5"),
+    "cap_pct": Decimal("10"),
+    "clause": "PP-04 §3.2",
+}
+
+
+def test_a_rules_verdict_names_an_approver_unless_not_allowed():
+    assert RulesVerdict(**VERDICT).approver == "manager"
+    assert RulesVerdict(**{**VERDICT, "verdict": "not_allowed", "approver": None}).approver is None
+    with pytest.raises(ValidationError):
+        RulesVerdict(**{**VERDICT, "verdict": "not_allowed"})
+    with pytest.raises(ValidationError):
+        RulesVerdict(**{**VERDICT, "approver": None})
+
+
+def test_a_no_access_reply_carries_no_verdict():
+    reply = RulesVerdict(refusal="no_access")
+    assert reply.verdict is None
+    with pytest.raises(ValidationError):
+        RulesVerdict(refusal="no_access", **VERDICT)
+    with pytest.raises(ValidationError):
+        RulesVerdict(refusal=None)
+    assert RulesVerdict(**VERDICT).refusal is None
