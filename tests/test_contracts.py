@@ -303,3 +303,26 @@ def test_a_no_access_reply_carries_no_verdict():
     with pytest.raises(ValidationError):
         RulesVerdict(refusal=None)
     assert RulesVerdict(**VERDICT).refusal is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"change_pct": Decimal("100.01")},
+        {"change_pct": Decimal("-100.01")},
+        {"change_pct": Decimal("3.333")},
+        {"change_pct": Decimal("NaN")},
+        {"manager_limit_pct": Decimal("100.01")},
+        {"manager_limit_pct": Decimal("-1")},
+        {"manager_limit_pct": Decimal("5.123")},
+        {"manager_limit_pct": Decimal("1" * 40)},
+        {"manager_limit_pct": Decimal("NaN")},
+        {"cap_pct": Decimal("100.01")},
+        {"cap_pct": Decimal("-1")},
+        {"cap_pct": Decimal("10.001")},
+        {"cap_pct": Decimal("NaN")},
+    ],
+)
+def test_a_rules_verdict_bounds_its_percentages(change):
+    with pytest.raises(ValidationError):
+        RulesVerdict(**{**VERDICT, **change})

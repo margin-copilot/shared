@@ -205,6 +205,9 @@ class RulesCheck(_Contract):
     change_pct: Annotated[Decimal, Field(gt=0, le=100, decimal_places=2)]
 
 
+Limit = Annotated[Decimal, Field(ge=0, le=100, max_digits=7, decimal_places=2)]
+
+
 class RulesVerdict(_Contract):
     """The reply to /rules/check. With `refusal` set (code decides it from the token's region),
     every verdict field is absent; otherwise all but approver and the limits are required."""
@@ -215,11 +218,13 @@ class RulesVerdict(_Contract):
     region: Region | None = None
     current_price: Money | None = None
     new_price: Money | None = None
-    change_pct: Annotated[Decimal, Field(decimal_places=2)] | None = None
+    change_pct: (
+        Annotated[Decimal, Field(ge=-100, le=100, max_digits=7, decimal_places=2)] | None
+    ) = None
     verdict: Literal["allowed", "needs_director", "not_allowed"] | None = None
     approver: Literal["manager", "director"] | None = None
-    manager_limit_pct: Decimal | None = None
-    cap_pct: Decimal | None = None
+    manager_limit_pct: Limit | None = None
+    cap_pct: Limit | None = None
     clause: Citation | None = None
 
     @model_validator(mode="after")

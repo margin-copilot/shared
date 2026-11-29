@@ -29,7 +29,7 @@ How these fit together: [security model](https://github.com/margin-copilot/docs/
 dependencies = ["margin-copilot-shared"]
 
 [tool.uv.sources]
-margin-copilot-shared = { git = "https://github.com/margin-copilot/shared", tag = "v0.6.0" }
+margin-copilot-shared = { git = "https://github.com/margin-copilot/shared", tag = "v0.6.1" }
 ```
 
 ## Test
